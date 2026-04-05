@@ -1,0 +1,195 @@
+openapi: 3.0.3
+info:
+  title: My Diplom Auth API
+  version: 1.0.0
+  description: REST API для регистрации, логина, логаута и защищенного endpoint /about.
+servers:
+  - url: http://localhost:8080
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: session_token
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required: [error]
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+      required: [status]
+    RegisterRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        surname:
+          type: string
+        patronymic:
+          type: string
+        login:
+          type: string
+        password:
+          type: string
+        phone:
+          type: string
+      required: [name, surname, login, password]
+    LoginRequest:
+      type: object
+      properties:
+        login:
+          type: string
+        password:
+          type: string
+      required: [login, password]
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        surname:
+          type: string
+        patronymic:
+          type: string
+        login:
+          type: string
+        is_admin:
+          type: boolean
+        phone:
+          type: string
+      required: [id, name, surname, login, is_admin]
+    RegisterResponse:
+      $ref: '#/components/schemas/User'
+    LoginResponse:
+      type: object
+      properties:
+        message:
+          type: string
+          example: logged in
+        user:
+          $ref: '#/components/schemas/User'
+      required: [message, user]
+    LogoutResponse:
+      type: object
+      properties:
+        message:
+          type: string
+          example: logged out
+      required: [message]
+    AboutResponse:
+      type: object
+      properties:
+        message:
+          type: string
+        user:
+          $ref: '#/components/schemas/User'
+      required: [message, user]
+paths:
+  /health:
+    get:
+      summary: Проверка статуса сервиса
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /register:
+    post:
+      summary: Регистрация пользователя
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Пользователь создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterResponse'
+        '400':
+          description: Невалидный запрос
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Конфликт (например, дублирующий login)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /login:
+    post:
+      summary: Логин пользователя
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Успешный логин
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+              description: HttpOnly cookie с session token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          description: Невалидный запрос
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Неверные логин/пароль
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /logout:
+    post:
+      summary: Логаут пользователя
+      responses:
+        '200':
+          description: Успешный логаут
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogoutResponse'
+  /about:
+    get:
+      summary: Защищенная информация о пользователе
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AboutResponse'
+        '401':
+          description: Не авторизован
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
