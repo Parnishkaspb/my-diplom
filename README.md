@@ -2,6 +2,8 @@
 
 ## Что реализовано
 - REST API: `POST /register`, `POST /login`, `POST /logout`, `GET /about`, `GET /health`
+- ACL API (только для авторизованных): `GET /acl-names`, `POST /acl-names`, `DELETE /acl-names/{id}` (soft delete через `is_deleted`)
+- Nursery API (только для авторизованных): `POST /nurseries`, `POST /nurseries/{id}/confirm`
 - Swagger документация: `GET /swagger` и `GET /swagger.yaml`
 - Middleware для авторизованных пользователей на `/about`
 - JSON-логи через `zerolog`
@@ -14,8 +16,14 @@
 - `users`: `id, name, surname, patronymic, login, password, is_admin, phone`
 - `acl_name`: `id, name`
 - `users_permissions`: `id, user_id, acl_name_id`
+- `nursery`: `id, name, description, user_id, is_confirmed, created_at, updated_at, deleted_at, confirmed_at`
+- `invest_nursery`: `id, nursery_id, user_id, money, is_confirmed, created_at, confirmed_at`
 
 `users.password` хранится в виде SHA256 (hex, 64 символа).
+
+Подтверждение питомника (`POST /nurseries/{id}/confirm`) доступно только пользователю:
+- с `is_admin = true`
+- и с правом ACL: `Подтверждение питомника`
 
 ## Запуск
 1. Скопировать env:

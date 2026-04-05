@@ -33,9 +33,13 @@ func main() {
 	}
 
 	userRepo := repo.NewPostgresUserRepository(db)
+	aclRepo := repo.NewPostgresACLRepository(db)
+	nurseryRepo := repo.NewPostgresNurseryRepository(db)
 	authService := service.NewAuthService(userRepo, time.Duration(cfg.SessionTTLHour)*time.Hour)
+	managementService := service.NewManagementService(aclRepo, nurseryRepo)
 	handler := httptransport.NewHandler(
 		authService,
+		managementService,
 		cfg.AuthCookieName,
 		time.Duration(cfg.SessionTTLHour)*time.Hour,
 		log,

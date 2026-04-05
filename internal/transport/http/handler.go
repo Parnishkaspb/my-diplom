@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,14 +27,16 @@ var swaggerYAML []byte
 
 type Handler struct {
 	auth       *service.AuthService
+	management *service.ManagementService
 	cookieName string
 	sessionTTL time.Duration
 	logger     zerolog.Logger
 }
 
-func NewHandler(auth *service.AuthService, cookieName string, sessionTTL time.Duration, logger zerolog.Logger) *Handler {
+func NewHandler(auth *service.AuthService, management *service.ManagementService, cookieName string, sessionTTL time.Duration, logger zerolog.Logger) *Handler {
 	return &Handler{
 		auth:       auth,
+		management: management,
 		cookieName: cookieName,
 		sessionTTL: sessionTTL,
 		logger:     logger,
@@ -48,7 +51,14 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /register", h.handleRegister)
 	mux.HandleFunc("POST /login", h.handleLogin)
 	mux.HandleFunc("POST /logout", h.handleLogout)
+
 	mux.Handle("/about", h.authMiddleware(http.HandlerFunc(h.handleAbout)))
+	mux.Handle("GET /acl-names", h.authMiddleware(http.HandlerFunc(h.handleListACLNames)))
+	mux.Handle("POST /acl-names", h.authMiddleware(http.HandlerFunc(h.handleCreateACLName)))
+	mux.Handle("DELETE /acl-names/{id}", h.authMiddleware(http.HandlerFunc(h.handleDeleteACLName)))
+	mux.Handle("POST /nurseries", h.authMiddleware(http.HandlerFunc(h.handleCreateNursery)))
+	mux.Handle("POST /nurseries/{id}/confirm", h.authMiddleware(http.HandlerFunc(h.handleConfirmNursery)))
+
 	return h.loggingMiddleware(mux)
 }
 
@@ -59,6 +69,20 @@ type registerRequest struct {
 	Login      string `json:"login"`
 	Password   string `json:"password"`
 	Phone      string `json:"phone"`
+}
+
+type loginRequest struct {
+	Login    string `json:"login"`
+	Password string `json:"password"`
+}
+
+type createACLNameRequest struct {
+	Name string `json:"name"`
+}
+
+type createNurseryRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -75,12 +99,12 @@ func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user, err := h.auth.Register(r.Context(), service.RegisterInput{
-		Name:       strings.TrimSpace(req.Name),
-		Surname:    strings.TrimSpace(req.Surname),
-		Patronymic: strings.TrimSpace(req.Patronymic),
-		Login:      strings.TrimSpace(req.Login),
+		Name:       req.Name,
+		Surname:    req.Surname,
+		Patronymic: req.Patronymic,
+		Login:      req.Login,
 		Password:   req.Password,
-		Phone:      strings.TrimSpace(req.Phone),
+		Phone:      req.Phone,
 	})
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
@@ -98,11 +122,6 @@ func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type loginRequest struct {
-	Login    string `json:"login"`
-	Password string `json:"password"`
-}
-
 func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req loginRequest
 	if err := decodeJSON(r, &req); err != nil {
@@ -116,7 +135,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, user, err := h.auth.Login(r.Context(), strings.TrimSpace(req.Login), req.Password)
+	token, user, err := h.auth.Login(r.Context(), req.Login, req.Password)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "invalid login or password")
 		return
@@ -182,6 +201,109 @@ func (h *Handler) handleAbout(w http.ResponseWriter, r *http.Request) {
 			"phone":      user.Phone,
 		},
 	})
+}
+
+func (h *Handler) handleListACLNames(w http.ResponseWriter, r *http.Request) {
+	acls, err := h.management.ListACLNames(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	writeJSON(w, http.StatusOK, acls)
+}
+
+func (h *Handler) handleCreateACLName(w http.ResponseWriter, r *http.Request) {
+	var req createACLNameRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	req.normalize()
+	if err := req.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	acl, err := h.management.CreateACLName(r.Context(), req.Name)
+	if err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, acl)
+}
+
+func (h *Handler) handleDeleteACLName(w http.ResponseWriter, r *http.Request) {
+	id, err := parseIDFromPath(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+
+	err = h.management.DeleteACLName(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, repo.ErrACLNameNotFound) {
+			writeError(w, http.StatusNotFound, "acl_name not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"message": "acl_name deleted"})
+}
+
+func (h *Handler) handleCreateNursery(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	var req createNurseryRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	req.normalize()
+	if err := req.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	nursery, err := h.management.CreateNursery(r.Context(), user.ID, req.Name, req.Description)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	writeJSON(w, http.StatusCreated, nursery)
+}
+
+func (h *Handler) handleConfirmNursery(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	id, err := parseIDFromPath(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+
+	err = h.management.ConfirmNursery(r.Context(), user, id)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrForbidden):
+			writeError(w, http.StatusForbidden, "forbidden")
+		case errors.Is(err, repo.ErrNurseryNotFound):
+			writeError(w, http.StatusNotFound, "nursery not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "internal server error")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "nursery confirmed"})
 }
 
 func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -254,6 +376,10 @@ func userFromContext(ctx context.Context) (*repo.User, bool) {
 	return user, ok
 }
 
+func parseIDFromPath(raw string) (int64, error) {
+	return strconv.ParseInt(raw, 10, 64)
+}
+
 func decodeJSON(r *http.Request, dst any) error {
 	defer r.Body.Close()
 	decoder := json.NewDecoder(r.Body)
@@ -298,6 +424,28 @@ func (r loginRequest) Validate() error {
 	return validation.ValidateStruct(&r,
 		validation.Field(&r.Login, validation.Required, validation.Length(3, 64)),
 		validation.Field(&r.Password, validation.Required, validation.Length(1, 255)),
+	)
+}
+
+func (r *createACLNameRequest) normalize() {
+	r.Name = strings.TrimSpace(r.Name)
+}
+
+func (r createACLNameRequest) Validate() error {
+	return validation.ValidateStruct(&r,
+		validation.Field(&r.Name, validation.Required, validation.Length(1, 255)),
+	)
+}
+
+func (r *createNurseryRequest) normalize() {
+	r.Name = strings.TrimSpace(r.Name)
+	r.Description = strings.TrimSpace(r.Description)
+}
+
+func (r createNurseryRequest) Validate() error {
+	return validation.ValidateStruct(&r,
+		validation.Field(&r.Name, validation.Required, validation.Length(1, 255)),
+		validation.Field(&r.Description, validation.Length(0, 1000)),
 	)
 }
 
