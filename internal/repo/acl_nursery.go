@@ -1,0 +1,176 @@
+package repo
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+)
+
+var (
+	ErrACLNameNotFound = errors.New("acl_name not found")
+	ErrNurseryNotFound = errors.New("nursery not found")
+)
+
+type ACLName struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	IsDeleted bool   `json:"is_deleted"`
+}
+
+type Nursery struct {
+	ID          int64      `json:"id"`
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	UserID      int64      `json:"user_id"`
+	IsConfirmed bool       `json:"is_confirmed"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	DeletedAt   *time.Time `json:"deleted_at,omitempty"`
+	ConfirmedAt *time.Time `json:"confirmed_at,omitempty"`
+}
+
+type ACLRepository interface {
+	List(ctx context.Context) ([]ACLName, error)
+	Create(ctx context.Context, name string) (*ACLName, error)
+	SoftDelete(ctx context.Context, id int64) error
+	UserHasPermission(ctx context.Context, userID int64, permissionName string) (bool, error)
+}
+
+type NurseryRepository interface {
+	Create(ctx context.Context, nursery *Nursery) error
+	Confirm(ctx context.Context, id int64, confirmedAt time.Time) error
+}
+
+type PostgresACLRepository struct {
+	db *sql.DB
+}
+
+func NewPostgresACLRepository(db *sql.DB) *PostgresACLRepository {
+	return &PostgresACLRepository{db: db}
+}
+
+func (r *PostgresACLRepository) List(ctx context.Context) ([]ACLName, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT id, name, is_deleted
+		FROM acl_name
+		ORDER BY id
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	acls := make([]ACLName, 0)
+	for rows.Next() {
+		var acl ACLName
+		if err := rows.Scan(&acl.ID, &acl.Name, &acl.IsDeleted); err != nil {
+			return nil, err
+		}
+		acls = append(acls, acl)
+	}
+
+	return acls, rows.Err()
+}
+
+func (r *PostgresACLRepository) Create(ctx context.Context, name string) (*ACLName, error) {
+	acl := &ACLName{}
+	err := r.db.QueryRowContext(ctx, `
+		INSERT INTO acl_name (name, is_deleted)
+		VALUES ($1, FALSE)
+		RETURNING id, name, is_deleted
+	`, name).Scan(&acl.ID, &acl.Name, &acl.IsDeleted)
+	if err != nil {
+		return nil, err
+	}
+
+	return acl, nil
+}
+
+func (r *PostgresACLRepository) SoftDelete(ctx context.Context, id int64) error {
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE acl_name
+		SET is_deleted = TRUE
+		WHERE id = $1 AND is_deleted = FALSE
+	`, id)
+	if err != nil {
+		return err
+	}
+
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrACLNameNotFound
+	}
+
+	return nil
+}
+
+func (r *PostgresACLRepository) UserHasPermission(ctx context.Context, userID int64, permissionName string) (bool, error) {
+	var exists bool
+	err := r.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM users_permissions up
+			JOIN acl_name an ON an.id = up.acl_name_id
+			WHERE up.user_id = $1
+			  AND an.name = $2
+			  AND an.is_deleted = FALSE
+		)
+	`, userID, permissionName).Scan(&exists)
+	if err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
+type PostgresNurseryRepository struct {
+	db *sql.DB
+}
+
+func NewPostgresNurseryRepository(db *sql.DB) *PostgresNurseryRepository {
+	return &PostgresNurseryRepository{db: db}
+}
+
+func (r *PostgresNurseryRepository) Create(ctx context.Context, nursery *Nursery) error {
+	query := `
+		INSERT INTO nursery (name, description, user_id, is_confirmed, created_at, updated_at)
+		VALUES ($1, $2, $3, FALSE, NOW(), NOW())
+		RETURNING id, is_confirmed, created_at, updated_at, confirmed_at, deleted_at
+	`
+
+	return r.db.QueryRowContext(ctx, query, nursery.Name, nursery.Description, nursery.UserID).Scan(
+		&nursery.ID,
+		&nursery.IsConfirmed,
+		&nursery.CreatedAt,
+		&nursery.UpdatedAt,
+		&nursery.ConfirmedAt,
+		&nursery.DeletedAt,
+	)
+}
+
+func (r *PostgresNurseryRepository) Confirm(ctx context.Context, id int64, confirmedAt time.Time) error {
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE nursery
+		SET is_confirmed = TRUE,
+		    confirmed_at = $2,
+		    updated_at = $2
+		WHERE id = $1
+		  AND deleted_at IS NULL
+	`, id, confirmedAt)
+	if err != nil {
+		return err
+	}
+
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNurseryNotFound
+	}
+
+	return nil
+}

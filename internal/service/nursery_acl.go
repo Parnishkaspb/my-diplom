@@ -1,0 +1,64 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"my-diplom/internal/repo"
+)
+
+const PermissionConfirmNursery = "Подтверждение питомника"
+
+var ErrForbidden = errors.New("forbidden")
+
+type ManagementService struct {
+	aclRepo     repo.ACLRepository
+	nurseryRepo repo.NurseryRepository
+}
+
+func NewManagementService(aclRepo repo.ACLRepository, nurseryRepo repo.NurseryRepository) *ManagementService {
+	return &ManagementService{aclRepo: aclRepo, nurseryRepo: nurseryRepo}
+}
+
+func (s *ManagementService) ListACLNames(ctx context.Context) ([]repo.ACLName, error) {
+	return s.aclRepo.List(ctx)
+}
+
+func (s *ManagementService) CreateACLName(ctx context.Context, name string) (*repo.ACLName, error) {
+	return s.aclRepo.Create(ctx, strings.TrimSpace(name))
+}
+
+func (s *ManagementService) DeleteACLName(ctx context.Context, id int64) error {
+	return s.aclRepo.SoftDelete(ctx, id)
+}
+
+func (s *ManagementService) CreateNursery(ctx context.Context, userID int64, name, description string) (*repo.Nursery, error) {
+	nursery := &repo.Nursery{
+		Name:        strings.TrimSpace(name),
+		Description: strings.TrimSpace(description),
+		UserID:      userID,
+	}
+
+	if err := s.nurseryRepo.Create(ctx, nursery); err != nil {
+		return nil, err
+	}
+	return nursery, nil
+}
+
+func (s *ManagementService) ConfirmNursery(ctx context.Context, actor *repo.User, nurseryID int64) error {
+	if !actor.IsAdmin {
+		return ErrForbidden
+	}
+
+	hasPermission, err := s.aclRepo.UserHasPermission(ctx, actor.ID, PermissionConfirmNursery)
+	if err != nil {
+		return err
+	}
+	if !hasPermission {
+		return ErrForbidden
+	}
+
+	return s.nurseryRepo.Confirm(ctx, nurseryID, time.Now())
+}
