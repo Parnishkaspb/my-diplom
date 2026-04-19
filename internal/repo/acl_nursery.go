@@ -31,6 +31,14 @@ type Nursery struct {
 	ConfirmedAt *time.Time `json:"confirmed_at,omitempty"`
 }
 
+type NurseryPercent struct {
+	ID       int64 `json:"id"`
+	NurseryID int64 `json:"nursery_id"`
+	Percent  int   `json:"percent"`
+	Months   int   `json:"months"`
+	Deleted  bool  `json:"deleted"`
+}
+
 type ACLRepository interface {
 	List(ctx context.Context) ([]ACLName, error)
 	Create(ctx context.Context, name string) (*ACLName, error)
@@ -44,6 +52,7 @@ type NurseryRepository interface {
 	Confirm(ctx context.Context, id int64, confirmedAt time.Time) error
 	StartInvest(ctx context.Context, id int64, startedAt time.Time) error
 	StopInvest(ctx context.Context, id int64, stoppedAt time.Time) error
+	CreatePercent(ctx context.Context, percent *NurseryPercent) error
 }
 
 type PostgresACLRepository struct {
@@ -250,4 +259,18 @@ func (r *PostgresNurseryRepository) StopInvest(ctx context.Context, id int64, st
 		return ErrNurseryNotFound
 	}
 	return nil
+}
+
+func (r *PostgresNurseryRepository) CreatePercent(ctx context.Context, percent *NurseryPercent) error {
+	return r.db.QueryRowContext(ctx, `
+		INSERT INTO nursery_percent (nursery_id, percent, months, deleted)
+		VALUES ($1, $2, $3, FALSE)
+		RETURNING id, nursery_id, percent, months, deleted
+	`, percent.NurseryID, percent.Percent, percent.Months).Scan(
+		&percent.ID,
+		&percent.NurseryID,
+		&percent.Percent,
+		&percent.Months,
+		&percent.Deleted,
+	)
 }

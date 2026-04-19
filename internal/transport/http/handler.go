@@ -57,6 +57,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.Handle("POST /acl-names", h.authMiddleware(http.HandlerFunc(h.handleCreateACLName)))
 	mux.Handle("DELETE /acl-names/{id}", h.authMiddleware(http.HandlerFunc(h.handleDeleteACLName)))
 	mux.Handle("POST /nurseries", h.authMiddleware(http.HandlerFunc(h.handleCreateNursery)))
+	mux.Handle("POST /nurseries/{id}/percents", h.authMiddleware(http.HandlerFunc(h.handleCreateNurseryPercent)))
 	mux.Handle("POST /nurseries/{id}/confirm", h.authMiddleware(http.HandlerFunc(h.handleConfirmNursery)))
 	mux.Handle("POST /nurseries/{id}/start-invest", h.authMiddleware(http.HandlerFunc(h.handleStartInvest)))
 	mux.Handle("POST /nurseries/{id}/stop-invest", h.authMiddleware(http.HandlerFunc(h.handleStopInvest)))
@@ -85,6 +86,11 @@ type createACLNameRequest struct {
 type createNurseryRequest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+}
+
+type createNurseryPercentRequest struct {
+	Percent int `json:"percent"`
+	Months  int `json:"months"`
 }
 
 func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -279,6 +285,47 @@ func (h *Handler) handleCreateNursery(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, nursery)
 }
 
+func (h *Handler) handleCreateNurseryPercent(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	nurseryID, err := parseIDFromPath(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+
+	var req createNurseryPercentRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	item, err := h.management.CreateNurseryPercent(r.Context(), user, nurseryID, req.Percent, req.Months)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrForbidden):
+			writeError(w, http.StatusForbidden, "forbidden")
+		case errors.Is(err, service.ErrNurseryNotConfirmed):
+			writeError(w, http.StatusConflict, "nursery is not confirmed")
+		case errors.Is(err, repo.ErrNurseryNotFound):
+			writeError(w, http.StatusNotFound, "nursery not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "internal server error")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, item)
+}
+
 func (h *Handler) handleConfirmNursery(w http.ResponseWriter, r *http.Request) {
 	user, ok := userFromContext(r.Context())
 	if !ok {
@@ -359,6 +406,8 @@ func (h *Handler) handleStopInvest(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, service.ErrForbidden):
 			writeError(w, http.StatusForbidden, "forbidden")
+		case errors.Is(err, service.ErrNurseryNotConfirmed):
+			writeError(w, http.StatusConflict, "nursery is not confirmed")
 		case errors.Is(err, service.ErrInvestAlreadyStopped):
 			writeError(w, http.StatusConflict, "invest already stopped")
 		case errors.Is(err, repo.ErrNurseryNotFound):
@@ -512,6 +561,13 @@ func (r createNurseryRequest) Validate() error {
 	return validation.ValidateStruct(&r,
 		validation.Field(&r.Name, validation.Required, validation.Length(1, 255)),
 		validation.Field(&r.Description, validation.Length(0, 1000)),
+	)
+}
+
+func (r createNurseryPercentRequest) Validate() error {
+	return validation.ValidateStruct(&r,
+		validation.Field(&r.Percent, validation.Required, validation.Min(1), validation.Max(100)),
+		validation.Field(&r.Months, validation.Required, validation.Min(1)),
 	)
 }
 

@@ -3,7 +3,7 @@
 ## Что реализовано
 - REST API: `POST /register`, `POST /login`, `POST /logout`, `GET /about`, `GET /health`
 - ACL API (только для авторизованных): `GET /acl-names`, `POST /acl-names`, `DELETE /acl-names/{id}` (soft delete через `is_deleted`)
-- Nursery API (только для авторизованных): `POST /nurseries`, `POST /nurseries/{id}/confirm`, `POST /nurseries/{id}/start-invest`, `POST /nurseries/{id}/stop-invest`
+- Nursery API (только для авторизованных): `POST /nurseries`, `POST /nurseries/{id}/percents`, `POST /nurseries/{id}/confirm`, `POST /nurseries/{id}/start-invest`, `POST /nurseries/{id}/stop-invest`
 - Swagger документация: `GET /swagger` и `GET /swagger.yaml`
 - Middleware для авторизованных пользователей на `/about`
 - JSON-логи через `zerolog`
@@ -18,6 +18,7 @@
 - `users_permissions`: `id, user_id, acl_name_id`
 - `nursery`: `id, name, description, user_id, is_confirmed, start_invest, created_at, updated_at, deleted_at, confirmed_at`
 - `invest_nursery`: `id, nursery_id, user_id, money, is_confirmed, created_at, confirmed_at`
+- `nursery_percent`: `id, nursery_id, percent(1..100), months, deleted`
 
 `users.password` хранится в виде SHA256 (hex, 64 символа).
 
@@ -32,6 +33,10 @@
 Дополнительно для старта инвестирования:
 - питомник должен быть подтвержден (`is_confirmed = true`)
 - повторный старт, если уже начато инвестирование, возвращает ошибку
+
+Создать процент (`POST /nurseries/{id}/percents`) может:
+- владелец питомника
+- или админ с ACL: `Создать процент`
 
 ## Запуск
 1. Скопировать env:

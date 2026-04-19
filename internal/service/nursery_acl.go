@@ -11,6 +11,7 @@ import (
 
 const PermissionConfirmNursery = "Подтверждение питомника"
 const PermissionStartInvest = "Может начать инвестирование"
+const PermissionCreatePercent = "Создать процент"
 
 var ErrForbidden = errors.New("forbidden")
 var ErrNurseryNotConfirmed = errors.New("nursery is not confirmed")
@@ -105,6 +106,9 @@ func (s *ManagementService) StopInvest(ctx context.Context, user *repo.User, nur
 	if err != nil {
 		return err
 	}
+	if !nursery.IsConfirmed {
+		return ErrNurseryNotConfirmed
+	}
 	if !nursery.StartInvest {
 		return ErrInvestAlreadyStopped
 	}
@@ -128,4 +132,38 @@ func (s *ManagementService) StopInvest(ctx context.Context, user *repo.User, nur
 	}
 
 	return s.nurseryRepo.StopInvest(ctx, nurseryID, time.Now())
+}
+
+func (s *ManagementService) CreateNurseryPercent(ctx context.Context, user *repo.User, nurseryID int64, percentValue int, months int) (*repo.NurseryPercent, error) {
+	nursery, err := s.nurseryRepo.GetByID(ctx, nurseryID)
+	if err != nil {
+		return nil, err
+	}
+	if !nursery.IsConfirmed {
+		return nil, ErrNurseryNotConfirmed
+	}
+
+	// Owner can create percent without extra ACL.
+	if nursery.UserID != user.ID {
+		if !user.IsAdmin {
+			return nil, ErrForbidden
+		}
+		hasPermission, err := s.aclRepo.UserHasPermission(ctx, user.ID, PermissionCreatePercent)
+		if err != nil {
+			return nil, err
+		}
+		if !hasPermission {
+			return nil, ErrForbidden
+		}
+	}
+
+	item := &repo.NurseryPercent{
+		NurseryID: nurseryID,
+		Percent:   percentValue,
+		Months:    months,
+	}
+	if err := s.nurseryRepo.CreatePercent(ctx, item); err != nil {
+		return nil, err
+	}
+	return item, nil
 }
