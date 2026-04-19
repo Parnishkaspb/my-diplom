@@ -10,8 +10,12 @@ import (
 )
 
 const PermissionConfirmNursery = "Подтверждение питомника"
+const PermissionStartInvest = "Может начать инвестирование"
 
 var ErrForbidden = errors.New("forbidden")
+var ErrNurseryNotConfirmed = errors.New("nursery is not confirmed")
+var ErrInvestAlreadyStarted = errors.New("invest already started")
+var ErrInvestAlreadyStopped = errors.New("invest already stopped")
 
 type ManagementService struct {
 	aclRepo     repo.ACLRepository
@@ -47,12 +51,12 @@ func (s *ManagementService) CreateNursery(ctx context.Context, userID int64, nam
 	return nursery, nil
 }
 
-func (s *ManagementService) ConfirmNursery(ctx context.Context, actor *repo.User, nurseryID int64) error {
-	if !actor.IsAdmin {
+func (s *ManagementService) ConfirmNursery(ctx context.Context, user *repo.User, nurseryID int64) error {
+	if !user.IsAdmin {
 		return ErrForbidden
 	}
 
-	hasPermission, err := s.aclRepo.UserHasPermission(ctx, actor.ID, PermissionConfirmNursery)
+	hasPermission, err := s.aclRepo.UserHasPermission(ctx, user.ID, PermissionConfirmNursery)
 	if err != nil {
 		return err
 	}
@@ -61,4 +65,67 @@ func (s *ManagementService) ConfirmNursery(ctx context.Context, actor *repo.User
 	}
 
 	return s.nurseryRepo.Confirm(ctx, nurseryID, time.Now())
+}
+
+func (s *ManagementService) StartInvest(ctx context.Context, user *repo.User, nurseryID int64) error {
+	nursery, err := s.nurseryRepo.GetByID(ctx, nurseryID)
+	if err != nil {
+		return err
+	}
+	if !nursery.IsConfirmed {
+		return ErrNurseryNotConfirmed
+	}
+	if nursery.StartInvest {
+		return ErrInvestAlreadyStarted
+	}
+
+	// Owner can start invest without extra ACL.
+	if nursery.UserID == user.ID {
+		return s.nurseryRepo.StartInvest(ctx, nurseryID, time.Now())
+	}
+
+	// Otherwise admin with explicit ACL is required.
+	if !user.IsAdmin {
+		return ErrForbidden
+	}
+
+	hasPermission, err := s.aclRepo.UserHasPermission(ctx, user.ID, PermissionStartInvest)
+	if err != nil {
+		return err
+	}
+	if !hasPermission {
+		return ErrForbidden
+	}
+
+	return s.nurseryRepo.StartInvest(ctx, nurseryID, time.Now())
+}
+
+func (s *ManagementService) StopInvest(ctx context.Context, user *repo.User, nurseryID int64) error {
+	nursery, err := s.nurseryRepo.GetByID(ctx, nurseryID)
+	if err != nil {
+		return err
+	}
+	if !nursery.StartInvest {
+		return ErrInvestAlreadyStopped
+	}
+
+	// Owner can stop invest without extra ACL.
+	if nursery.UserID == user.ID {
+		return s.nurseryRepo.StopInvest(ctx, nurseryID, time.Now())
+	}
+
+	// Otherwise admin with explicit ACL is required.
+	if !user.IsAdmin {
+		return ErrForbidden
+	}
+
+	hasPermission, err := s.aclRepo.UserHasPermission(ctx, user.ID, PermissionStartInvest)
+	if err != nil {
+		return err
+	}
+	if !hasPermission {
+		return ErrForbidden
+	}
+
+	return s.nurseryRepo.StopInvest(ctx, nurseryID, time.Now())
 }

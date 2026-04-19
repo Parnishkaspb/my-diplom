@@ -58,6 +58,8 @@ func (h *Handler) Routes() http.Handler {
 	mux.Handle("DELETE /acl-names/{id}", h.authMiddleware(http.HandlerFunc(h.handleDeleteACLName)))
 	mux.Handle("POST /nurseries", h.authMiddleware(http.HandlerFunc(h.handleCreateNursery)))
 	mux.Handle("POST /nurseries/{id}/confirm", h.authMiddleware(http.HandlerFunc(h.handleConfirmNursery)))
+	mux.Handle("POST /nurseries/{id}/start-invest", h.authMiddleware(http.HandlerFunc(h.handleStartInvest)))
+	mux.Handle("POST /nurseries/{id}/stop-invest", h.authMiddleware(http.HandlerFunc(h.handleStopInvest)))
 
 	return h.loggingMiddleware(mux)
 }
@@ -304,6 +306,70 @@ func (h *Handler) handleConfirmNursery(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"message": "nursery confirmed"})
+}
+
+func (h *Handler) handleStartInvest(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	id, err := parseIDFromPath(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+
+	err = h.management.StartInvest(r.Context(), user, id)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrForbidden):
+			writeError(w, http.StatusForbidden, "forbidden")
+		case errors.Is(err, service.ErrNurseryNotConfirmed):
+			writeError(w, http.StatusConflict, "nursery is not confirmed")
+		case errors.Is(err, service.ErrInvestAlreadyStarted):
+			writeError(w, http.StatusConflict, "invest already started")
+		case errors.Is(err, repo.ErrNurseryNotFound):
+			writeError(w, http.StatusNotFound, "nursery not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "internal server error")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "invest started"})
+}
+
+func (h *Handler) handleStopInvest(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	id, err := parseIDFromPath(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+
+	err = h.management.StopInvest(r.Context(), user, id)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrForbidden):
+			writeError(w, http.StatusForbidden, "forbidden")
+		case errors.Is(err, service.ErrInvestAlreadyStopped):
+			writeError(w, http.StatusConflict, "invest already stopped")
+		case errors.Is(err, repo.ErrNurseryNotFound):
+			writeError(w, http.StatusNotFound, "nursery not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "internal server error")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "invest stopped"})
 }
 
 func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {

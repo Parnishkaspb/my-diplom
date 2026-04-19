@@ -24,6 +24,7 @@ type Nursery struct {
 	Description string     `json:"description"`
 	UserID      int64      `json:"user_id"`
 	IsConfirmed bool       `json:"is_confirmed"`
+	StartInvest bool       `json:"start_invest"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 	DeletedAt   *time.Time `json:"deleted_at,omitempty"`
@@ -39,7 +40,10 @@ type ACLRepository interface {
 
 type NurseryRepository interface {
 	Create(ctx context.Context, nursery *Nursery) error
+	GetByID(ctx context.Context, id int64) (*Nursery, error)
 	Confirm(ctx context.Context, id int64, confirmedAt time.Time) error
+	StartInvest(ctx context.Context, id int64, startedAt time.Time) error
+	StopInvest(ctx context.Context, id int64, stoppedAt time.Time) error
 }
 
 type PostgresACLRepository struct {
@@ -136,19 +140,48 @@ func NewPostgresNurseryRepository(db *sql.DB) *PostgresNurseryRepository {
 
 func (r *PostgresNurseryRepository) Create(ctx context.Context, nursery *Nursery) error {
 	query := `
-		INSERT INTO nursery (name, description, user_id, is_confirmed, created_at, updated_at)
-		VALUES ($1, $2, $3, FALSE, NOW(), NOW())
-		RETURNING id, is_confirmed, created_at, updated_at, confirmed_at, deleted_at
+		INSERT INTO nursery (name, description, user_id, is_confirmed, start_invest, created_at, updated_at)
+		VALUES ($1, $2, $3, FALSE, FALSE, NOW(), NOW())
+		RETURNING id, is_confirmed, start_invest, created_at, updated_at, confirmed_at, deleted_at
 	`
 
 	return r.db.QueryRowContext(ctx, query, nursery.Name, nursery.Description, nursery.UserID).Scan(
 		&nursery.ID,
 		&nursery.IsConfirmed,
+		&nursery.StartInvest,
 		&nursery.CreatedAt,
 		&nursery.UpdatedAt,
 		&nursery.ConfirmedAt,
 		&nursery.DeletedAt,
 	)
+}
+
+func (r *PostgresNurseryRepository) GetByID(ctx context.Context, id int64) (*Nursery, error) {
+	nursery := &Nursery{}
+	err := r.db.QueryRowContext(ctx, `
+		SELECT id, name, description, user_id, is_confirmed, start_invest, created_at, updated_at, deleted_at, confirmed_at
+		FROM nursery
+		WHERE id = $1
+		  AND deleted_at IS NULL
+	`, id).Scan(
+		&nursery.ID,
+		&nursery.Name,
+		&nursery.Description,
+		&nursery.UserID,
+		&nursery.IsConfirmed,
+		&nursery.StartInvest,
+		&nursery.CreatedAt,
+		&nursery.UpdatedAt,
+		&nursery.DeletedAt,
+		&nursery.ConfirmedAt,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNurseryNotFound
+		}
+		return nil, err
+	}
+	return nursery, nil
 }
 
 func (r *PostgresNurseryRepository) Confirm(ctx context.Context, id int64, confirmedAt time.Time) error {
@@ -172,5 +205,49 @@ func (r *PostgresNurseryRepository) Confirm(ctx context.Context, id int64, confi
 		return ErrNurseryNotFound
 	}
 
+	return nil
+}
+
+func (r *PostgresNurseryRepository) StartInvest(ctx context.Context, id int64, startedAt time.Time) error {
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE nursery
+		SET start_invest = TRUE,
+		    updated_at = $2
+		WHERE id = $1
+		  AND deleted_at IS NULL
+	`, id, startedAt)
+	if err != nil {
+		return err
+	}
+
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNurseryNotFound
+	}
+	return nil
+}
+
+func (r *PostgresNurseryRepository) StopInvest(ctx context.Context, id int64, stoppedAt time.Time) error {
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE nursery
+		SET start_invest = FALSE,
+		    updated_at = $2
+		WHERE id = $1
+		  AND deleted_at IS NULL
+	`, id, stoppedAt)
+	if err != nil {
+		return err
+	}
+
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNurseryNotFound
+	}
 	return nil
 }

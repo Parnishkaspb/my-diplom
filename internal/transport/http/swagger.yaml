@@ -78,11 +78,12 @@ components:
         description: { type: string }
         user_id: { type: integer, format: int64 }
         is_confirmed: { type: boolean }
+        start_invest: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         deleted_at: { type: string, format: date-time, nullable: true }
         confirmed_at: { type: string, format: date-time, nullable: true }
-      required: [id, name, user_id, is_confirmed, created_at, updated_at]
+      required: [id, name, user_id, is_confirmed, start_invest, created_at, updated_at]
     CreateNurseryRequest:
       type: object
       properties:
@@ -235,6 +236,62 @@ paths:
           description: Питомник подтвержден
         '403':
           description: Недостаточно прав
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /nurseries/{id}/start-invest:
+    post:
+      summary: Начать инвестирование (владелец питомника ИЛИ admin + ACL "Может начать инвестирование")
+      security:
+        - sessionCookie: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Инвестирование активировано
+        '403':
+          description: Недостаточно прав
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Неверное состояние питомника (не подтвержден или инвестирование уже начато)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /nurseries/{id}/stop-invest:
+    post:
+      summary: Завершить инвестирование (владелец питомника ИЛИ admin + ACL "Может начать инвестирование")
+      security:
+        - sessionCookie: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Инвестирование остановлено
+        '403':
+          description: Недостаточно прав
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Инвестирование уже остановлено
           content:
             application/json:
               schema:
