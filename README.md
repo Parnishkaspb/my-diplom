@@ -4,7 +4,7 @@
 - REST API: `POST /register`, `POST /login`, `POST /logout`, `GET /about`, `GET /health`
 - ACL API (только для авторизованных): `GET /acl-names`, `POST /acl-names`, `DELETE /acl-names/{id}` (soft delete через `is_deleted`)
 - Nursery API (только для авторизованных): `POST /nurseries`, `POST /nurseries/{id}/percents`, `POST /nurseries/{id}/confirm`, `POST /nurseries/{id}/start-invest`, `POST /nurseries/{id}/stop-invest`
-- Investment API (только для авторизованных): `POST /nurseries/{id}/insestitions/start`
+- Investment API (только для авторизованных): `POST /nurseries/{id}/insestitions/start`, `POST /nurseries/{id}/insestitions/{insestition_id}/confirm`
 - Swagger документация: `GET /swagger` и `GET /swagger.yaml`
 - Middleware для авторизованных пользователей на `/about`
 - JSON-логи через `zerolog`
@@ -44,6 +44,10 @@
 - доступно для авторизованного пользователя
 - питомник должен быть `is_confirmed = true` и с включенным `start_invest = true`
 - `end_investition` и `money_end` рассчитываются автоматически по `percent_id`
+
+Подтвердить инвестицию (`POST /nurseries/{id}/insestitions/{insestition_id}/confirm`) может:
+- владелец питомника
+- или пользователь с ACL: `Подтвердить инвестирование`
 
 ## Запуск
 1. Скопировать env:

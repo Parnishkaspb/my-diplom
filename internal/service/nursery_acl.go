@@ -12,6 +12,7 @@ import (
 const PermissionConfirmNursery = "Подтверждение питомника"
 const PermissionStartInvest = "Может начать инвестирование"
 const PermissionCreatePercent = "Создать процент"
+const PermissionConfirmInsestition = "Подтвердить инвестирование"
 
 var ErrForbidden = errors.New("forbidden")
 var ErrNurseryNotConfirmed = errors.New("nursery is not confirmed")
@@ -19,6 +20,7 @@ var ErrInvestAlreadyStarted = errors.New("invest already started")
 var ErrInvestAlreadyStopped = errors.New("invest already stopped")
 var ErrNurseryInvestNotEnabled = errors.New("nursery invest is not enabled")
 var ErrInvalidInvestmentPeriod = errors.New("invalid investment period")
+var ErrInsestitionAlreadyConfirmed = errors.New("insestition already confirmed")
 
 type ManagementService struct {
 	aclRepo     repo.ACLRepository
@@ -212,4 +214,38 @@ func (s *ManagementService) StartInvestment(ctx context.Context, user *repo.User
 		return nil, err
 	}
 	return item, nil
+}
+
+func (s *ManagementService) ConfirmInsestition(ctx context.Context, user *repo.User, nurseryID int64, insestitionID int64) error {
+	nursery, err := s.nurseryRepo.GetByID(ctx, nurseryID)
+	if err != nil {
+		return err
+	}
+	if !nursery.IsConfirmed {
+		return ErrNurseryNotConfirmed
+	}
+
+	item, err := s.nurseryRepo.GetInsestitionByID(ctx, nurseryID, insestitionID)
+	if err != nil {
+		return err
+	}
+	if item.IsConfirmed {
+		return ErrInsestitionAlreadyConfirmed
+	}
+
+	// Nursery owner can confirm.
+	if nursery.UserID == user.ID {
+		return s.nurseryRepo.ConfirmInsestition(ctx, nurseryID, insestitionID)
+	}
+
+	// Or user with ACL.
+	hasPermission, err := s.aclRepo.UserHasPermission(ctx, user.ID, PermissionConfirmInsestition)
+	if err != nil {
+		return err
+	}
+	if !hasPermission {
+		return ErrForbidden
+	}
+
+	return s.nurseryRepo.ConfirmInsestition(ctx, nurseryID, insestitionID)
 }

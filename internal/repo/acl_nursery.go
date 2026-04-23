@@ -11,6 +11,7 @@ var (
 	ErrACLNameNotFound        = errors.New("acl_name not found")
 	ErrNurseryNotFound        = errors.New("nursery not found")
 	ErrNurseryPercentNotFound = errors.New("nursery percent not found")
+	ErrInsestitionNotFound    = errors.New("insestition not found")
 )
 
 type ACLName struct {
@@ -68,6 +69,8 @@ type NurseryRepository interface {
 	CreatePercent(ctx context.Context, percent *NurseryPercent) error
 	GetPercentByID(ctx context.Context, nurseryID int64, percentID int64) (*NurseryPercent, error)
 	CreateInsestition(ctx context.Context, ins *NurseryInsestition) error
+	GetInsestitionByID(ctx context.Context, nurseryID int64, insestitionID int64) (*NurseryInsestition, error)
+	ConfirmInsestition(ctx context.Context, nurseryID int64, insestitionID int64) error
 }
 
 type PostgresACLRepository struct {
@@ -339,4 +342,51 @@ func (r *PostgresNurseryRepository) CreateInsestition(ctx context.Context, ins *
 		&ins.EndInvestition,
 		&ins.IsConfirmed,
 	)
+}
+
+func (r *PostgresNurseryRepository) GetInsestitionByID(ctx context.Context, nurseryID int64, insestitionID int64) (*NurseryInsestition, error) {
+	item := &NurseryInsestition{}
+	err := r.db.QueryRowContext(ctx, `
+		SELECT id, nursery_id, user_id, percent_id, money_start, money_end, start_investition, end_investition, is_confirmed
+		FROM nursery_insestition
+		WHERE id = $1
+		  AND nursery_id = $2
+	`, insestitionID, nurseryID).Scan(
+		&item.ID,
+		&item.NurseryID,
+		&item.UserID,
+		&item.PercentID,
+		&item.MoneyStart,
+		&item.MoneyEnd,
+		&item.StartInvestition,
+		&item.EndInvestition,
+		&item.IsConfirmed,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrInsestitionNotFound
+		}
+		return nil, err
+	}
+	return item, nil
+}
+
+func (r *PostgresNurseryRepository) ConfirmInsestition(ctx context.Context, nurseryID int64, insestitionID int64) error {
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE nursery_insestition
+		SET is_confirmed = TRUE
+		WHERE id = $1
+		  AND nursery_id = $2
+	`, insestitionID, nurseryID)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrInsestitionNotFound
+	}
+	return nil
 }
