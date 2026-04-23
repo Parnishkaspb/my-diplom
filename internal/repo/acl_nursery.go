@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -53,6 +54,13 @@ type NurseryInsestition struct {
 	IsConfirmed      bool      `json:"is_confirmed"`
 }
 
+type InsestitionFilter struct {
+	Status   string
+	DateFrom *time.Time
+	DateTo   *time.Time
+	SortBy   string
+}
+
 type ACLRepository interface {
 	List(ctx context.Context) ([]ACLName, error)
 	Create(ctx context.Context, name string) (*ACLName, error)
@@ -71,6 +79,8 @@ type NurseryRepository interface {
 	CreateInsestition(ctx context.Context, ins *NurseryInsestition) error
 	GetInsestitionByID(ctx context.Context, nurseryID int64, insestitionID int64) (*NurseryInsestition, error)
 	ConfirmInsestition(ctx context.Context, nurseryID int64, insestitionID int64) error
+	ListInsestitionsByUser(ctx context.Context, userID int64, filter InsestitionFilter) ([]NurseryInsestition, error)
+	EarlyFinishInsestition(ctx context.Context, nurseryID int64, insestitionID int64, finishDate time.Time) error
 }
 
 type PostgresACLRepository struct {
@@ -378,6 +388,95 @@ func (r *PostgresNurseryRepository) ConfirmInsestition(ctx context.Context, nurs
 		WHERE id = $1
 		  AND nursery_id = $2
 	`, insestitionID, nurseryID)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrInsestitionNotFound
+	}
+	return nil
+}
+
+func (r *PostgresNurseryRepository) ListInsestitionsByUser(ctx context.Context, userID int64, filter InsestitionFilter) ([]NurseryInsestition, error) {
+	sortExpr := "id DESC"
+	switch filter.SortBy {
+	case "money_start_asc":
+		sortExpr = "money_start ASC"
+	case "money_start_desc":
+		sortExpr = "money_start DESC"
+	case "money_end_asc":
+		sortExpr = "money_end ASC"
+	case "money_end_desc":
+		sortExpr = "money_end DESC"
+	}
+
+	query := `
+		SELECT id, nursery_id, user_id, percent_id, money_start, money_end, start_investition, end_investition, is_confirmed
+		FROM nursery_insestition
+		WHERE user_id = $1
+	`
+	args := []any{userID}
+	argPos := 2
+
+	switch filter.Status {
+	case "confirmed":
+		query += " AND is_confirmed = TRUE"
+	case "rejected":
+		query += " AND is_confirmed = FALSE"
+	}
+
+	if filter.DateFrom != nil {
+		query += " AND start_investition >= $" + strconv.Itoa(argPos)
+		args = append(args, *filter.DateFrom)
+		argPos++
+	}
+	if filter.DateTo != nil {
+		query += " AND start_investition <= $" + strconv.Itoa(argPos)
+		args = append(args, *filter.DateTo)
+		argPos++
+	}
+
+	query += " ORDER BY " + sortExpr + ", id DESC"
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]NurseryInsestition, 0)
+	for rows.Next() {
+		var item NurseryInsestition
+		if err := rows.Scan(
+			&item.ID,
+			&item.NurseryID,
+			&item.UserID,
+			&item.PercentID,
+			&item.MoneyStart,
+			&item.MoneyEnd,
+			&item.StartInvestition,
+			&item.EndInvestition,
+			&item.IsConfirmed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (r *PostgresNurseryRepository) EarlyFinishInsestition(ctx context.Context, nurseryID int64, insestitionID int64, finishDate time.Time) error {
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE nursery_insestition
+		SET end_investition = $3,
+		    money_end = money_start
+		WHERE id = $1
+		  AND nursery_id = $2
+	`, insestitionID, nurseryID, finishDate)
 	if err != nil {
 		return err
 	}

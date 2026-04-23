@@ -447,3 +447,85 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+
+  /nurseries/{id}/insestitions/{insestition_id}/early-finish:
+    post:
+      summary: Досрочно завершить инвестицию (только создатель инвестиции)
+      security:
+        - sessionCookie: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - in: path
+          name: insestition_id
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Инвестиция досрочно завершена
+        '403':
+          description: Недостаточно прав
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Питомник или инвестиция не найдены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Питомник не подтвержден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /insestitions/me:
+    get:
+      summary: Просмотреть мои инвестиции
+      security:
+        - sessionCookie: []
+      parameters:
+        - in: query
+          name: status
+          required: false
+          schema:
+            type: string
+            enum: [all, confirmed, rejected]
+            default: all
+        - in: query
+          name: date_from
+          required: false
+          schema:
+            type: string
+            format: date
+        - in: query
+          name: date_to
+          required: false
+          schema:
+            type: string
+            format: date
+        - in: query
+          name: sort
+          required: false
+          schema:
+            type: string
+            enum: [money_start_asc, money_start_desc, money_end_asc, money_end_desc]
+            default: money_start_desc
+      responses:
+        '200':
+          description: Список инвестиций текущего пользователя
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NurseryInsestition'

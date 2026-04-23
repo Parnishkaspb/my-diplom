@@ -63,6 +63,8 @@ func (h *Handler) Routes() http.Handler {
 	mux.Handle("POST /nurseries/{id}/stop-invest", h.authMiddleware(http.HandlerFunc(h.handleStopInvest)))
 	mux.Handle("POST /nurseries/{id}/insestitions/start", h.authMiddleware(http.HandlerFunc(h.handleStartInsestition)))
 	mux.Handle("POST /nurseries/{id}/insestitions/{insestition_id}/confirm", h.authMiddleware(http.HandlerFunc(h.handleConfirmInsestition)))
+	mux.Handle("POST /nurseries/{id}/insestitions/{insestition_id}/early-finish", h.authMiddleware(http.HandlerFunc(h.handleEarlyFinishInsestition)))
+	mux.Handle("GET /insestitions/me", h.authMiddleware(http.HandlerFunc(h.handleMyInsestitions)))
 
 	return h.loggingMiddleware(mux)
 }
@@ -518,6 +520,115 @@ func (h *Handler) handleConfirmInsestition(w http.ResponseWriter, r *http.Reques
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"message": "insestition confirmed"})
+}
+
+func (h *Handler) handleMyInsestitions(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	filter, err := parseInsestitionFilter(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	items, err := h.management.GetMyInsestitions(r.Context(), user.ID, filter)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (h *Handler) handleEarlyFinishInsestition(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	nurseryID, err := parseIDFromPath(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	insestitionID, err := parseIDFromPath(r.PathValue("insestition_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid insestition_id")
+		return
+	}
+
+	err = h.management.EarlyFinishInsestition(r.Context(), user, nurseryID, insestitionID)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrForbidden):
+			writeError(w, http.StatusForbidden, "forbidden")
+		case errors.Is(err, service.ErrNurseryNotConfirmed):
+			writeError(w, http.StatusConflict, "nursery is not confirmed")
+		case errors.Is(err, repo.ErrNurseryNotFound):
+			writeError(w, http.StatusNotFound, "nursery not found")
+		case errors.Is(err, repo.ErrInsestitionNotFound):
+			writeError(w, http.StatusNotFound, "insestition not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "internal server error")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "insestition finished early"})
+}
+
+func parseInsestitionFilter(r *http.Request) (repo.InsestitionFilter, error) {
+	status := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
+	if status == "" {
+		status = "all"
+	}
+	switch status {
+	case "all", "confirmed", "rejected":
+	default:
+		return repo.InsestitionFilter{}, fmt.Errorf("status must be one of: all, confirmed, rejected")
+	}
+
+	sortBy := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sort")))
+	if sortBy == "" {
+		sortBy = "money_start_desc"
+	}
+	switch sortBy {
+	case "money_start_asc", "money_start_desc", "money_end_asc", "money_end_desc":
+	default:
+		return repo.InsestitionFilter{}, fmt.Errorf("sort must be one of: money_start_asc, money_start_desc, money_end_asc, money_end_desc")
+	}
+
+	var dateFromPtr *time.Time
+	var dateToPtr *time.Time
+
+	dateFromRaw := strings.TrimSpace(r.URL.Query().Get("date_from"))
+	if dateFromRaw != "" {
+		dateFrom, err := time.Parse("2006-01-02", dateFromRaw)
+		if err != nil {
+			return repo.InsestitionFilter{}, fmt.Errorf("date_from must be in YYYY-MM-DD format")
+		}
+		dateFromPtr = &dateFrom
+	}
+
+	dateToRaw := strings.TrimSpace(r.URL.Query().Get("date_to"))
+	if dateToRaw != "" {
+		dateTo, err := time.Parse("2006-01-02", dateToRaw)
+		if err != nil {
+			return repo.InsestitionFilter{}, fmt.Errorf("date_to must be in YYYY-MM-DD format")
+		}
+		dateToPtr = &dateTo
+	}
+
+	return repo.InsestitionFilter{
+		Status:   status,
+		DateFrom: dateFromPtr,
+		DateTo:   dateToPtr,
+		SortBy:   sortBy,
+	}, nil
 }
 
 func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {

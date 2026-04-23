@@ -249,3 +249,28 @@ func (s *ManagementService) ConfirmInsestition(ctx context.Context, user *repo.U
 
 	return s.nurseryRepo.ConfirmInsestition(ctx, nurseryID, insestitionID)
 }
+
+func (s *ManagementService) GetMyInsestitions(ctx context.Context, userID int64, filter repo.InsestitionFilter) ([]repo.NurseryInsestition, error) {
+	return s.nurseryRepo.ListInsestitionsByUser(ctx, userID, filter)
+}
+
+func (s *ManagementService) EarlyFinishInsestition(ctx context.Context, user *repo.User, nurseryID int64, insestitionID int64) error {
+	nursery, err := s.nurseryRepo.GetByID(ctx, nurseryID)
+	if err != nil {
+		return err
+	}
+	if !nursery.IsConfirmed {
+		return ErrNurseryNotConfirmed
+	}
+
+	item, err := s.nurseryRepo.GetInsestitionByID(ctx, nurseryID, insestitionID)
+	if err != nil {
+		return err
+	}
+
+	if item.UserID != user.ID {
+		return ErrForbidden
+	}
+
+	return s.nurseryRepo.EarlyFinishInsestition(ctx, nurseryID, insestitionID, time.Now())
+}
