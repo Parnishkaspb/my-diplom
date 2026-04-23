@@ -61,6 +61,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.Handle("POST /nurseries/{id}/confirm", h.authMiddleware(http.HandlerFunc(h.handleConfirmNursery)))
 	mux.Handle("POST /nurseries/{id}/start-invest", h.authMiddleware(http.HandlerFunc(h.handleStartInvest)))
 	mux.Handle("POST /nurseries/{id}/stop-invest", h.authMiddleware(http.HandlerFunc(h.handleStopInvest)))
+	mux.Handle("POST /nurseries/{id}/insestitions/start", h.authMiddleware(http.HandlerFunc(h.handleStartInsestition)))
 
 	return h.loggingMiddleware(mux)
 }
@@ -91,6 +92,12 @@ type createNurseryRequest struct {
 type createNurseryPercentRequest struct {
 	Percent int `json:"percent"`
 	Months  int `json:"months"`
+}
+
+type startInsestitionRequest struct {
+	PercentID        int64  `json:"percent_id"`
+	MoneyStart       uint64 `json:"money_start"`
+	StartInvestition string `json:"start_investition"`
 }
 
 func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -421,6 +428,57 @@ func (h *Handler) handleStopInvest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": "invest stopped"})
 }
 
+func (h *Handler) handleStartInsestition(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	nurseryID, err := parseIDFromPath(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+
+	var req startInsestitionRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	startDate, err := time.Parse("2006-01-02", req.StartInvestition)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "start_investition must be in YYYY-MM-DD format")
+		return
+	}
+
+	item, err := h.management.StartInvestment(r.Context(), user, nurseryID, req.PercentID, req.MoneyStart, startDate)
+	if err != nil {
+		switch {
+		case errors.Is(err, repo.ErrNurseryNotFound):
+			writeError(w, http.StatusNotFound, "nursery not found")
+		case errors.Is(err, repo.ErrNurseryPercentNotFound):
+			writeError(w, http.StatusNotFound, "nursery percent not found")
+		case errors.Is(err, service.ErrNurseryNotConfirmed):
+			writeError(w, http.StatusConflict, "nursery is not confirmed")
+		case errors.Is(err, service.ErrNurseryInvestNotEnabled):
+			writeError(w, http.StatusConflict, "nursery invest is not enabled")
+		case errors.Is(err, service.ErrInvalidInvestmentPeriod):
+			writeError(w, http.StatusConflict, "invalid investment period")
+		default:
+			writeError(w, http.StatusInternalServerError, "internal server error")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, item)
+}
+
 func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -568,6 +626,14 @@ func (r createNurseryPercentRequest) Validate() error {
 	return validation.ValidateStruct(&r,
 		validation.Field(&r.Percent, validation.Required, validation.Min(1), validation.Max(100)),
 		validation.Field(&r.Months, validation.Required, validation.Min(1)),
+	)
+}
+
+func (r startInsestitionRequest) Validate() error {
+	return validation.ValidateStruct(&r,
+		validation.Field(&r.PercentID, validation.Required, validation.Min(int64(1))),
+		validation.Field(&r.MoneyStart, validation.Required, validation.Min(uint64(1))),
+		validation.Field(&r.StartInvestition, validation.Required),
 	)
 }
 

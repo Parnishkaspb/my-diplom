@@ -8,8 +8,9 @@ import (
 )
 
 var (
-	ErrACLNameNotFound = errors.New("acl_name not found")
-	ErrNurseryNotFound = errors.New("nursery not found")
+	ErrACLNameNotFound        = errors.New("acl_name not found")
+	ErrNurseryNotFound        = errors.New("nursery not found")
+	ErrNurseryPercentNotFound = errors.New("nursery percent not found")
 )
 
 type ACLName struct {
@@ -32,11 +33,23 @@ type Nursery struct {
 }
 
 type NurseryPercent struct {
-	ID       int64 `json:"id"`
+	ID        int64 `json:"id"`
 	NurseryID int64 `json:"nursery_id"`
-	Percent  int   `json:"percent"`
-	Months   int   `json:"months"`
-	Deleted  bool  `json:"deleted"`
+	Percent   int   `json:"percent"`
+	Months    int   `json:"months"`
+	Deleted   bool  `json:"deleted"`
+}
+
+type NurseryInsestition struct {
+	ID               int64     `json:"id"`
+	NurseryID        int64     `json:"nursery_id"`
+	UserID           int64     `json:"user_id"`
+	PercentID        int64     `json:"percent_id"`
+	MoneyStart       uint64    `json:"money_start"`
+	MoneyEnd         uint64    `json:"money_end"`
+	StartInvestition time.Time `json:"start_investition"`
+	EndInvestition   time.Time `json:"end_investition"`
+	IsConfirmed      bool      `json:"is_confirmed"`
 }
 
 type ACLRepository interface {
@@ -53,6 +66,8 @@ type NurseryRepository interface {
 	StartInvest(ctx context.Context, id int64, startedAt time.Time) error
 	StopInvest(ctx context.Context, id int64, stoppedAt time.Time) error
 	CreatePercent(ctx context.Context, percent *NurseryPercent) error
+	GetPercentByID(ctx context.Context, nurseryID int64, percentID int64) (*NurseryPercent, error)
+	CreateInsestition(ctx context.Context, ins *NurseryInsestition) error
 }
 
 type PostgresACLRepository struct {
@@ -272,5 +287,56 @@ func (r *PostgresNurseryRepository) CreatePercent(ctx context.Context, percent *
 		&percent.Percent,
 		&percent.Months,
 		&percent.Deleted,
+	)
+}
+
+func (r *PostgresNurseryRepository) GetPercentByID(ctx context.Context, nurseryID int64, percentID int64) (*NurseryPercent, error) {
+	item := &NurseryPercent{}
+	err := r.db.QueryRowContext(ctx, `
+		SELECT id, nursery_id, percent, months, deleted
+		FROM nursery_percent
+		WHERE id = $1
+		  AND nursery_id = $2
+		  AND deleted = FALSE
+	`, percentID, nurseryID).Scan(
+		&item.ID,
+		&item.NurseryID,
+		&item.Percent,
+		&item.Months,
+		&item.Deleted,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNurseryPercentNotFound
+		}
+		return nil, err
+	}
+	return item, nil
+}
+
+func (r *PostgresNurseryRepository) CreateInsestition(ctx context.Context, ins *NurseryInsestition) error {
+	return r.db.QueryRowContext(ctx, `
+		INSERT INTO nursery_insestition (
+			nursery_id,
+			user_id,
+			percent_id,
+			money_start,
+			money_end,
+			start_investition,
+			end_investition,
+			is_confirmed
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING id, nursery_id, user_id, percent_id, money_start, money_end, start_investition, end_investition, is_confirmed
+	`, ins.NurseryID, ins.UserID, ins.PercentID, ins.MoneyStart, ins.MoneyEnd, ins.StartInvestition, ins.EndInvestition, ins.IsConfirmed).Scan(
+		&ins.ID,
+		&ins.NurseryID,
+		&ins.UserID,
+		&ins.PercentID,
+		&ins.MoneyStart,
+		&ins.MoneyEnd,
+		&ins.StartInvestition,
+		&ins.EndInvestition,
+		&ins.IsConfirmed,
 	)
 }

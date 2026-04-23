@@ -105,6 +105,26 @@ components:
         percent: { type: integer, minimum: 1, maximum: 100 }
         months: { type: integer, minimum: 1 }
       required: [percent, months]
+    NurseryInsestition:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        nursery_id: { type: integer, format: int64 }
+        user_id: { type: integer, format: int64 }
+        percent_id: { type: integer, format: int64 }
+        money_start: { type: integer, format: int64, minimum: 1 }
+        money_end: { type: integer, format: int64, minimum: 1 }
+        start_investition: { type: string, format: date }
+        end_investition: { type: string, format: date }
+        is_confirmed: { type: boolean }
+      required: [id, nursery_id, user_id, percent_id, money_start, money_end, start_investition, end_investition, is_confirmed]
+    StartInsestitionRequest:
+      type: object
+      properties:
+        percent_id: { type: integer, format: int64, minimum: 1 }
+        money_start: { type: integer, format: int64, minimum: 1 }
+        start_investition: { type: string, format: date, example: "2026-04-23" }
+      required: [percent_id, money_start, start_investition]
 paths:
   /health:
     get:
@@ -345,6 +365,44 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: Неверное состояние питомника (не подтвержден или инвестирование уже остановлено)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /nurseries/{id}/insestitions/start:
+    post:
+      summary: Начать инвестицию в питомник
+      security:
+        - sessionCookie: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartInsestitionRequest'
+      responses:
+        '201':
+          description: Инвестиция создана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NurseryInsestition'
+        '404':
+          description: Питомник или процент не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Неверное состояние питомника или некорректный период
           content:
             application/json:
               schema:
